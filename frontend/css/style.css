@@ -5,10 +5,16 @@
    unisex · simple premium · mobile + desktop · smooth scrolling · subtle
    animations.
 
-   STILL PENDING APPROVAL (do not treat as final):
-   - exact accent value (red-pink #E11D48 vs red #C8102E)  -> --accent
-   - fonts (system stack until Outfit/Inter or other is approved) -> --font-*
-   - brand name, logo, tagline, final copy
+   PHASE 7 (BRAND & UI POLISH) — accent UNIFIED: the long-pending
+   #E11D48-vs-#C8102E question is settled on #E11D48 (red-pink).
+   In THIS stylesheet every accent colour derives from the :root tokens
+   --accent / --accent-dark / --accent-tint / --accent-glow. The inline
+   SVG logo mark and the favicon are separate static assets: each page
+   hardcodes #E11D48 in its own markup and they are kept in sync by hand.
+   #C8102E is retired — it never appeared outside comments.
+
+   STILL OPEN (not part of Phase 7): fonts (system stack until Outfit/
+   Inter or other is approved) -> --font-* · brand name, tagline, copy
    ========================================================================== */
 
 /* ---------- 1. DESIGN TOKENS ---------- */
@@ -23,10 +29,15 @@
 	--ink-soft: #6f6a66;
 	--line: #e9e7e5;
 
-	/* accent — PENDING: #E11D48 (red-pink) vs #C8102E (true red) */
+	/* accent — UNIFIED (Phase 7): #E11D48 red-pink. Every accent colour
+	   used by CSS rules (buttons, links, focus rings, selected slots,
+	   error text) derives from these four tokens. Static assets are NOT
+	   covered: the inline SVG logo and favicon hardcode the hex in each
+	   HTML file and are maintained separately. */
 	--accent: #e11d48;
 	--accent-dark: #be123c;
 	--accent-tint: #fdecef;
+	--accent-glow: rgba(225, 29, 72, 0.25);
 
 	/* type — PENDING: system stack until a font pairing is approved */
 	--font-body: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
@@ -191,6 +202,16 @@ a {
 	transform: translateY(0);
 }
 
+/* disabled / busy state — submit buttons lock while a request is in flight
+   (login, signup, booking, reviews, resend). pointer-events keeps the hover
+   lift and glow from ever firing on a locked button. */
+.btn:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+	pointer-events: none;
+	box-shadow: none;
+}
+
 .btn-accent {
 	background: var(--accent);
 	color: #fff;
@@ -198,7 +219,7 @@ a {
 
 .btn-accent:hover {
 	background: var(--accent-dark);
-	box-shadow: 0 8px 20px rgba(225, 29, 72, 0.25);
+	box-shadow: 0 8px 20px var(--accent-glow);
 }
 
 .btn-ghost {
@@ -1484,6 +1505,32 @@ a {
 
 .form-field input[aria-invalid="true"] {
 	border-color: var(--accent-dark);
+}
+
+/* consistent interactive states — every text input shares the same hover
+   border, accent focus border (mouse click included; the global
+   :focus-visible outline still handles keyboard), and disabled look. */
+.form-field input:hover,
+.form-field textarea:hover,
+#booking-date:hover,
+.visits-lookup input:hover {
+	border-color: #d8d4d0;
+}
+
+.form-field input:focus,
+.form-field textarea:focus,
+#booking-date:focus,
+.visits-lookup input:focus {
+	border-color: var(--accent);
+}
+
+.form-field input:disabled,
+.form-field textarea:disabled,
+#booking-date:disabled,
+.visits-lookup input:disabled {
+	background: var(--surface);
+	color: var(--ink-soft);
+	cursor: not-allowed;
 }
 
 /* ---------- slot grid ---------- */
