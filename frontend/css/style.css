@@ -716,6 +716,30 @@ a {
 	margin-top: 0.5rem;
 }
 
+/* ---------- service card photo (Services page; map in js/services.js) ----
+   A fixed 16:10 box reserves the space before the file loads (no layout
+   shift); object-fit: cover prevents stretching and object-position is
+   set per image in JS so each subject stays in frame. Full-bleed to the
+   card's top edge inside the existing padding. Shared with the home grid
+   only if photos are enabled there later — geometry is width-driven, so
+   3/2/1-column breakpoints all behave. */
+.service-card-media {
+	width: calc(100% + var(--space-3) * 2);
+	margin: calc(-1 * var(--space-3)) calc(-1 * var(--space-3)) 0;
+	aspect-ratio: 4 / 3;
+	overflow: hidden;
+	background: var(--surface);
+	border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
+}
+
+.service-card-media img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	object-position: center; /* refined per image from js/services.js */
+}
+
 /* ---------- 8b. FULL SERVICE MENU PAGE (category-grouped) ---------- */
 .page-services-hero {
 	max-width: 46rem;
