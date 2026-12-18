@@ -50,8 +50,8 @@ import jakarta.persistence.EntityManager;
 @Transactional(propagation = Propagation.NOT_SUPPORTED) // real commits, like production
 class BookingApiIntegrationTest {
 
-	/** First Monday after today+1yr: Maya works Mondays; no other data lives there. */
-	private static final LocalDate FUTURE_DATE = LocalDate.now().plusYears(1)
+	/** Next Monday: within the 16-day booking horizon (Phase 2.2); Maya works Mondays. */
+	private static final LocalDate FUTURE_DATE = LocalDate.now()
 			.with(TemporalAdjusters.next(DayOfWeek.MONDAY));
 
 	private static final String TEST_EMAIL = "slotmath@example.com";

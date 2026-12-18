@@ -60,8 +60,8 @@ class LegacyBookingGateTest {
 	private static final String PASSWORD = "LegacyPass1";
 	private static final String NAME = "Legacy Gate";
 
-	/** First Monday after today+1yr (same convention as the booking tests). */
-	private static final LocalDate FUTURE_DATE = LocalDate.now().plusYears(1)
+	/** Next Monday: within the 16-day booking horizon (same convention as the booking tests). */
+	private static final LocalDate FUTURE_DATE = LocalDate.now()
 			.with(TemporalAdjusters.next(DayOfWeek.MONDAY));
 
 	@Autowired

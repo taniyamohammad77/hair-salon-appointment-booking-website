@@ -37,6 +37,9 @@ import com.salon.repository.StylistRepository;
 @Service
 public class BookingService {
 
+	/** Booking horizon: matches the frontend date inputs (today through +16 days). */
+	private static final int BOOKING_HORIZON_DAYS = 16;
+
 	/**
 	 * PHASE 5A: the authenticated caller, carrying what the ownership gate
 	 * needs. {@code verified} comes from users.email_verified — an unverified
@@ -80,6 +83,7 @@ public class BookingService {
 		if (req.date().isBefore(today)) {
 			throw ApiException.badRequest("That date is in the past.");
 		}
+		requireWithinHorizon(req.date(), today);
 
 		// Validates existence/active/junction AND gives us duration + buffer
 		// straight from the DB (Trap 4: duration is never client-supplied).
@@ -184,6 +188,7 @@ public class BookingService {
 		if (req.date().isBefore(LocalDate.now())) {
 			throw ApiException.badRequest("That date is in the past.");
 		}
+		requireWithinHorizon(req.date(), LocalDate.now());
 
 		int needed = availabilityService.validateAndLoadServiceDuration(booking.getServiceId(), booking.getStylistId());
 		LocalTime start = req.time();
@@ -226,6 +231,14 @@ public class BookingService {
 	}
 
 	// ---------- helpers ----------
+
+	/** Server-side horizon: dates after today + 16 days are rejected.
+	 *  today + 16 is allowed (the HTML date input's max is inclusive). */
+	private void requireWithinHorizon(LocalDate date, LocalDate today) {
+		if (date.isAfter(today.plusDays(BOOKING_HORIZON_DAYS))) {
+			throw ApiException.badRequest("Bookings are only available up to " + BOOKING_HORIZON_DAYS + " days ahead.");
+		}
+	}
 
 	/** AUTH PHASE 3: a booking is visible/mutable only to its own account.
 	 *  PHASE 5A adds the legacy gate: an UNVERIFIED account is denied every

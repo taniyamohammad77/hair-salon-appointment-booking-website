@@ -43,7 +43,8 @@ class BookingServiceRaceTest {
 
 	private static final Long STYLIST = 1L;
 	private static final Long SERVICE = 1L;
-	private static final LocalDate FUTURE_DATE = LocalDate.now().plusDays(30);
+	/** Inside the 16-day booking horizon (Phase 2.2). */
+	private static final LocalDate FUTURE_DATE = LocalDate.now().plusDays(10);
 
 	private BookingRepository bookingRepository;
 	private AvailabilityService availabilityService;
@@ -128,6 +129,88 @@ class BookingServiceRaceTest {
 
 		assertThatThrownBy(() -> bookingService.createBooking(req,
 				new BookingService.BookingOwner("slotmath@example.com", true, LocalDateTime.now().minusDays(1))))
+				.isInstanceOf(ApiException.class)
+				.satisfies(ex -> assertThat(((ApiException) ex).getStatus().value()).isEqualTo(409))
+				.hasMessage("This time slot is no longer available.");
+	}
+
+	// ---------- PHASE 2.2: booking horizon (+16 allowed, +17 rejected) ----------
+
+	private BookingService.BookingOwner owner() {
+		return new BookingService.BookingOwner("slotmath@example.com", true, LocalDateTime.now().minusDays(1));
+	}
+
+	private BookingRequest requestAt(LocalDate date, LocalTime time) {
+		return new BookingRequest(SERVICE, STYLIST, date, time,
+				"Test Customer", "0700000000", "slotmath@example.com", null);
+	}
+
+	@Test
+	@DisplayName("horizon: create at today + 16 days is accepted")
+	void createAtHorizonBoundary_isAccepted() {
+		LocalDate boundary = LocalDate.now().plusDays(16);
+		slotLooksFree(LocalTime.of(10, 0));
+		when(bookingRepository.save(any(BookingEntity.class)))
+				.thenAnswer(invocation -> invocation.getArgument(0));
+
+		var response = bookingService.createBooking(requestAt(boundary, LocalTime.of(10, 0)), owner());
+
+		assertThat(response.date()).isEqualTo(boundary);
+	}
+
+	@Test
+	@DisplayName("horizon: create at today + 17 days returns 400")
+	void createBeyondHorizon_returns400() {
+		LocalDate beyond = LocalDate.now().plusDays(17);
+
+		assertThatThrownBy(() -> bookingService.createBooking(
+				requestAt(beyond, LocalTime.of(10, 0)), owner()))
+				.isInstanceOf(ApiException.class)
+				.satisfies(ex -> assertThat(((ApiException) ex).getStatus().value()).isEqualTo(400))
+				.hasMessage("Bookings are only available up to 16 days ahead.");
+	}
+
+	@Test
+	@DisplayName("horizon: reschedule to today + 17 days returns 400")
+	void rescheduleBeyondHorizon_returns400() {
+		LocalDate beyond = LocalDate.now().plusDays(17);
+		BookingEntity booking = confirmedBookingAt(LocalTime.of(11, 0));
+		when(bookingRepository.findById(42L)).thenReturn(Optional.of(booking));
+
+		assertThatThrownBy(() -> bookingService.rescheduleBooking(42L,
+				new RescheduleRequest(beyond, LocalTime.of(14, 0)), owner()))
+				.isInstanceOf(ApiException.class)
+				.satisfies(ex -> assertThat(((ApiException) ex).getStatus().value()).isEqualTo(400))
+				.hasMessage("Bookings are only available up to 16 days ahead.");
+	}
+
+	// ---------- PHASE 2.2: overlapping but distinct starts, lost race → 409 ----------
+
+	@Test
+	@DisplayName("create: overlapping distinct start (10:15 vs 10:00–10:55) loses race → 409")
+	void createOverlappingDistinctStartLostRace_returns409() {
+		slotLooksFree(LocalTime.of(10, 15));
+		when(bookingRepository.save(any(BookingEntity.class)))
+				.thenThrow(new DataIntegrityViolationException("UQ_bookings_slot violation"));
+
+		assertThatThrownBy(() -> bookingService.createBooking(
+				requestAt(FUTURE_DATE, LocalTime.of(10, 15)), owner()))
+				.isInstanceOf(ApiException.class)
+				.satisfies(ex -> assertThat(((ApiException) ex).getStatus().value()).isEqualTo(409))
+				.hasMessage("This time slot is no longer available.");
+	}
+
+	@Test
+	@DisplayName("reschedule: overlapping distinct start (10:15 vs 10:00–10:55) loses race → 409")
+	void rescheduleOverlappingDistinctStartLostRace_returns409() {
+		BookingEntity booking = confirmedBookingAt(LocalTime.of(11, 0));
+		when(bookingRepository.findById(42L)).thenReturn(Optional.of(booking));
+		slotLooksFree(LocalTime.of(10, 15));
+		when(bookingRepository.saveAndFlush(any(BookingEntity.class)))
+				.thenThrow(new DataIntegrityViolationException("UQ_bookings_slot violation"));
+
+		assertThatThrownBy(() -> bookingService.rescheduleBooking(42L,
+				new RescheduleRequest(FUTURE_DATE, LocalTime.of(10, 15)), owner()))
 				.isInstanceOf(ApiException.class)
 				.satisfies(ex -> assertThat(((ApiException) ex).getStatus().value()).isEqualTo(409))
 				.hasMessage("This time slot is no longer available.");

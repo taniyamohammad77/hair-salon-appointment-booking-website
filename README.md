@@ -24,7 +24,7 @@ them), and **automated email verification — implemented and tested** (signup
 issues a 24-hour single-use token, `GET /api/auth/verify` consumes it,
 `POST /api/auth/resend-verification` rotates it behind a 5/min/IP limit.
 Without SMTP configured, links are written to the backend log — the dev
-fallback; set `spring.mail.*` for real delivery. Full suite: 102/102 green,
+fallback; set `spring.mail.*` for real delivery. Full suite: 108/108 green,
 0 failures). **Not implemented — do not assume:** HTTPS, production hosting,
 GitHub Pages serving, a configured SMTP provider (the flow runs in dev-log
 mode until one is set).
@@ -217,7 +217,7 @@ backend/
 ├── src/main/resources/
 │   ├── application.yml         ← DB connection + ${AMORE_TOKEN_SECRET:}
 │   └── data.sql                ← idempotent seed (services/stylists/shifts)
-├── src/test/java/com/salon/    ← 102 tests (unit + integration)
+├── src/test/java/com/salon/    ← 108 tests (unit + integration)
 ├── run-dev.sh / run-dev.cmd    ← start with the correct JVM flags
 └── dev-tls12-legacy.security   ← dev-only TLS override
 start-frontend.cmd · serve-frontend.js · package.json   ← frontend dev server (:8081)

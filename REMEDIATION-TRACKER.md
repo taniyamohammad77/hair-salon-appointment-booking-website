@@ -63,7 +63,7 @@ after explicit approval, verified, logged here, and committed on its own.
 ### Section 2 — Booking integrity and concurrency
 
 - [x] Phase 2.1 — Take a `PESSIMISTIC_WRITE` lock on the parent `Stylist` row inside `@Transactional` before the availability check, in both the create and reschedule flows.
-- [ ] Phase 2.2 — Add a server-side booking horizon check that matches the frontend +16 day rule; add race tests for two overlapping but distinct start times (e.g. 10:00–10:45 against 10:15–11:00).
+- [x] Phase 2.2 — Add a server-side booking horizon check that matches the frontend +16 day rule; add race tests for two overlapping but distinct start times (e.g. 10:00–10:45 against 10:15–11:00).
 
 ### Section 3 — Authentication, verification and rate limiting
 
@@ -177,3 +177,12 @@ after explicit approval, verified, logged here, and committed on its own.
 - What changed: added `StylistRepository.findByIdForUpdate(Long id)` with `@Lock(LockModeType.PESSIMISTIC_WRITE)` (row lock on one stylist by primary key, held until commit). Added a call to it in `BookingService.createBooking` and `BookingService.rescheduleBooking`, inside the existing `@Transactional` methods, after input validation and before the availability check. The existing `lockConfirmedBookingsForDate` lock and `UQ_bookings_slot` index are kept as backstops. Updated the class and method comments.
 - Verification: `./mvnw -o test-compile` → BUILD SUCCESS. Unit subset (7 test classes) → 42 tests, 0 failures, 0 errors. Full suite `./mvnw -o test` → 102 tests, 0 failures, 0 errors (BUILD SUCCESS).
 - Commit: `fix(booking): serialize overlapping slot checks with a row lock` (pending approval)
+
+### Phase 2.2 — Booking horizon and race coverage
+
+- Status: `[x]` (implemented and verified; commit pending approval)
+- Date: 2026-12-18
+- Files changed: `backend/src/main/java/com/salon/service/BookingService.java`, `backend/src/test/java/com/salon/service/BookingServiceRaceTest.java`, `backend/src/test/java/com/salon/BookingApiIntegrationTest.java`, `backend/src/test/java/com/salon/LegacyBookingGateTest.java`, `backend/src/test/java/com/salon/BookingOverlapRaceTest.java` (new), `REMEDIATION-TRACKER.md`, `DEVELOPMENT-LOG.md`, `README.md` (test count only).
+- What changed: added a server-side booking horizon in `BookingService` — `BOOKING_HORIZON_DAYS = 16` and `requireWithinHorizon(date, today)`, called in `createBooking` and `rescheduleBooking`. Dates after today + 16 return 400 `Bookings are only available up to 16 days ahead.`; today + 16 is accepted. The Phase 2.1 stylist row lock is unchanged. Updated the API integration test dates from far future to the next Monday (inside the horizon) in `BookingApiIntegrationTest` and `LegacyBookingGateTest`; changed `BookingServiceRaceTest.FUTURE_DATE` to today + 10 days. Added horizon boundary and overlapping distinct-start lost-race unit tests in `BookingServiceRaceTest`. Added `BookingOverlapRaceTest`: two concurrent HTTP requests (12:00 and 12:15, same stylist and date) with latches; asserts exactly one 201, one 409 and one CONFIRMED row; cleans up only its own fixture rows. Updated `README.md` test count from 102 to 108 and `DEVELOPMENT-LOG.md`.
+- Verification: `./mvnw -o test-compile` → BUILD SUCCESS. `BookingServiceRaceTest` → 8 tests, 0 failures. `BookingOverlapRaceTest` → 1 test, 0 failures. Full suite `./mvnw -o test` → 108 tests, 0 failures, 0 errors (BUILD SUCCESS). The full suite ran against the configured database URL, not a separately verified `SalonBooking_Test` URL.
+- Commit: `fix(booking): enforce booking horizon and cover overlapping starts`
