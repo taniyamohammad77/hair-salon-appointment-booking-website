@@ -30,8 +30,9 @@ import com.salon.repository.StylistRepository;
  *  - Trap 1: the requested interval is re-checked against real availability
  *    inside the save transaction (same engine that feeds the UI).
  *  - Trap 3: re-check + INSERT happen inside one transaction that first takes
- *    a pessimistic lock on the stylist's bookings for that date; the DB's
- *    filtered unique index is the last line of defense.
+ *    a pessimistic write lock on the stylist's row (PHASE 2.1), then on the
+ *    stylist's bookings for that date; the DB's filtered unique index is the
+ *    last line of defense.
  */
 @Service
 public class BookingService {
@@ -91,6 +92,10 @@ public class BookingService {
 		}
 
 		// ---- Trap 3 critical section: lock, re-check, insert ----
+		// Row lock on the stylist first: this serializes concurrent bookings
+		// for the same stylist even when the target day has no booking rows
+		// yet (the bookings lock below then has nothing to lock).
+		stylistRepository.findByIdForUpdate(req.stylistId());
 		bookingRepository.lockConfirmedBookingsForDate(req.stylistId(), req.date(), BookingStatus.CONFIRMED);
 
 		boolean free = availabilityService
@@ -188,6 +193,9 @@ public class BookingService {
 		}
 
 		// ---- Trap 3 critical section (exclude this booking from the check) ----
+		// Row lock on the stylist first: serializes concurrent reschedules and
+		// creates for the same stylist, including on an empty target day.
+		stylistRepository.findByIdForUpdate(booking.getStylistId());
 		bookingRepository.lockConfirmedBookingsForDate(booking.getStylistId(), req.date(), BookingStatus.CONFIRMED);
 
 		boolean free = availabilityService

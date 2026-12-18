@@ -62,7 +62,7 @@ after explicit approval, verified, logged here, and committed on its own.
 
 ### Section 2 — Booking integrity and concurrency
 
-- [ ] Phase 2.1 — Take a `PESSIMISTIC_WRITE` lock on the parent `Stylist` row inside `@Transactional` before the availability check, in both the create and reschedule flows.
+- [x] Phase 2.1 — Take a `PESSIMISTIC_WRITE` lock on the parent `Stylist` row inside `@Transactional` before the availability check, in both the create and reschedule flows.
 - [ ] Phase 2.2 — Add a server-side booking horizon check that matches the frontend +16 day rule; add race tests for two overlapping but distinct start times (e.g. 10:00–10:45 against 10:15–11:00).
 
 ### Section 3 — Authentication, verification and rate limiting
@@ -168,3 +168,12 @@ after explicit approval, verified, logged here, and committed on its own.
 - What changed: confirmed the untracked nested `nn/` directory is no longer present in the working tree, so `git status` is clean. Marked the phase complete in the roadmap.
 - Verification: `ls -d nn` reports no such directory; `git status --short --untracked-files=all` returns empty output.
 - Commit: `chore: remove stale nested nn clone and preserve local-only assets`
+
+### Phase 2.1 — Booking lock
+
+- Status: `[x]` (implemented and verified; commit pending approval)
+- Date: 2026-12-18
+- Files changed: `backend/src/main/java/com/salon/repository/StylistRepository.java`, `backend/src/main/java/com/salon/service/BookingService.java`, `REMEDIATION-TRACKER.md`; created `DEVELOPMENT-LOG.md`.
+- What changed: added `StylistRepository.findByIdForUpdate(Long id)` with `@Lock(LockModeType.PESSIMISTIC_WRITE)` (row lock on one stylist by primary key, held until commit). Added a call to it in `BookingService.createBooking` and `BookingService.rescheduleBooking`, inside the existing `@Transactional` methods, after input validation and before the availability check. The existing `lockConfirmedBookingsForDate` lock and `UQ_bookings_slot` index are kept as backstops. Updated the class and method comments.
+- Verification: `./mvnw -o test-compile` → BUILD SUCCESS. Unit subset (7 test classes) → 42 tests, 0 failures, 0 errors. Full suite `./mvnw -o test` → 102 tests, 0 failures, 0 errors (BUILD SUCCESS).
+- Commit: `fix(booking): serialize overlapping slot checks with a row lock` (pending approval)
