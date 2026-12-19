@@ -112,7 +112,8 @@ public class PublicController {
 	// ---------- bookings (AUTH PHASE 3 — account required + ownership) ----------
 
 	/** AUTH PHASE 3: booking requires a logged-in account (approved decision
-	 *  — no guest booking). Missing/invalid/expired token → 401. */
+	 *  — no guest booking). Missing/invalid/expired token → 401.
+	 *  PHASE 3.1: unverified account → 403. */
 	@PostMapping("/bookings")
 	@ResponseStatus(HttpStatus.CREATED)
 	public BookingResponse createBooking(
@@ -164,9 +165,10 @@ public class PublicController {
 
 	/** PHASE 4 — AUTHENTICATED: review your OWN genuinely-completed booking.
 	 *  Hybrid rule: the appointment has already ended (CONFIRMED) or the
-	 *  salon marked it COMPLETED. 401 no/invalid token · 403 not your booking
-	 *  (same generic message as the legacy gate — no existence leak) · 409
-	 *  not finished / cancelled / already reviewed · 400 bad rating/comment. */
+	 *  salon marked it COMPLETED. 401 no/invalid token · 403 unverified email
+	 *  (PHASE 3.1) or not your booking (same generic message as the legacy
+	 *  gate — no existence leak) · 409 not finished / cancelled / already
+	 *  reviewed · 400 bad rating/comment. */
 	@PostMapping("/reviews")
 	@ResponseStatus(HttpStatus.CREATED)
 	public ReviewResponse createReview(

@@ -44,8 +44,10 @@ import jakarta.persistence.EntityManager;
  * but which was created BEFORE the account (inserted directly via the
  * repository — it simulates a pre-auth booking). The gate must hide it
  * from the unverified account everywhere (list / get / cancel / reschedule)
- * while the account's OWN booking stays fully accessible. Flipping
- * email_verified=1 (simulating salon verification) must expose it again.
+ * while the account's OWN booking (inserted directly, since PHASE 3.1 blocks
+ * unverified create-booking calls with a 403) stays fully accessible.
+ * Flipping email_verified=1 (simulating salon verification) must expose it
+ * again.
  *
  * Self-cleaning: both the legacy row and the account are created + deleted
  * here; no real booking or user is touched.
@@ -160,14 +162,38 @@ class LegacyBookingGateTest {
 	void list_hidesLegacyRow_butShowsNewBooking() throws Exception {
 		String auth = bearer();
 
-		// the account books something NOW (own booking — must be visible)
+		// PHASE 3.1: an unverified account cannot create a booking via the API
+		// and the rejected request must not insert any row.
 		String own = "{\"serviceId\": 1, \"stylistId\": 1, \"date\": \"" + FUTURE_DATE
 				+ "\", \"time\": \"11:00\", \"customerName\": \"" + NAME
 				+ "\", \"phone\": \"0700000011\", \"email\": \"" + LEGACY_EMAIL
 				+ "\", \"notes\": \"own booking\"}";
 		mockMvc.perform(post("/api/bookings").header("Authorization", auth)
 				.contentType(MediaType.APPLICATION_JSON).content(own))
-				.andExpect(status().isCreated());
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.error").value(
+						"Please verify your email address before booking. Check your inbox for the verification link."));
+		entityManager.clear();
+		org.assertj.core.api.Assertions.assertThat(bookingRepository
+				.findByEmailIgnoreCaseOrderByBookingDateDescBookingTimeDesc(LEGACY_EMAIL))
+				.hasSize(1); // only the pre-auth legacy row remains
+
+		// insert the account's OWN booking directly (created AFTER the account)
+		UserEntity account = userRepository.findByEmailIgnoreCase(LEGACY_EMAIL).orElseThrow();
+		BookingEntity ownBooking = new BookingEntity();
+		ownBooking.setServiceId(1L);
+		ownBooking.setStylistId(1L);
+		ownBooking.setBookingDate(FUTURE_DATE);
+		ownBooking.setBookingTime(LocalTime.of(11, 0));
+		ownBooking.setEndTime(LocalTime.of(11, 55));
+		ownBooking.setStatus(BookingStatus.CONFIRMED);
+		ownBooking.setCustomerName(NAME);
+		ownBooking.setPhone("0700000011");
+		ownBooking.setEmail(LEGACY_EMAIL);
+		ownBooking.setCreatedAt(LocalDateTime.now()); // after the account
+		bookingRepository.saveAndFlush(ownBooking);
+		org.assertj.core.api.Assertions.assertThat(ownBooking.getCreatedAt())
+				.isAfterOrEqualTo(account.getCreatedAt());
 
 		MvcResult result = mockMvc.perform(get("/api/bookings").param("email", LEGACY_EMAIL)
 				.header("Authorization", auth))

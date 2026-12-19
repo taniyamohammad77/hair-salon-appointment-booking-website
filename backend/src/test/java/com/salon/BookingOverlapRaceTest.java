@@ -1,6 +1,7 @@
 package com.salon;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -26,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.salon.entity.BookingEntity;
 import com.salon.entity.BookingStatus;
+import com.salon.entity.UserEntity;
 import com.salon.repository.BookingRepository;
 import com.salon.repository.UserRepository;
 
@@ -101,6 +103,12 @@ class BookingOverlapRaceTest {
 						}
 						""".formatted(RACE_EMAIL, RACE_PASSWORD)))
 				.andExpect(status().isCreated());
+		// PHASE 3.1: creating a booking requires a verified email — consume the
+		// signup verification token before racing the two booking requests.
+		entityManager.clear();
+		UserEntity account = userRepository.findByEmailIgnoreCase(RACE_EMAIL).orElseThrow();
+		mockMvc.perform(get("/api/auth/verify").param("token", account.getVerificationToken()))
+				.andExpect(status().isOk());
 		MvcResult login = mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{

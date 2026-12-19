@@ -26,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import com.salon.entity.UserEntity;
 import com.salon.repository.BookingRepository;
 import com.salon.repository.UserRepository;
 
@@ -40,7 +41,9 @@ import jakarta.persistence.EntityManager;
  * service 1 = Classic Haircut (45 min + 10 buffer = 55 min per booking).
  *
  * AUTH PHASE 3: all booking endpoints now require a logged-in account, and
- * every operation is ownership-checked. This class creates its OWN account
+ * every operation is ownership-checked. PHASE 3.1: creating a booking also
+ * requires a verified email, so this class verifies its own account through
+ * the verification API before booking. This class creates its OWN account
  * through the signup API (fixed test email), books ONLY under that account,
  * and removes the account + bookings in @AfterAll — no rows remain.
  */
@@ -78,6 +81,9 @@ class BookingApiIntegrationTest {
 
 	@Autowired
 	private BookingRepository bookingRepository;
+
+	@Autowired
+	private UserRepository userRepository;
 
 	@Autowired
 	private EntityManager entityManager;
@@ -125,8 +131,27 @@ class BookingApiIntegrationTest {
 		return objectMapper.readTree(result.getResponse().getContentAsString()).path("token").asString();
 	}
 
+	/** PHASE 3.1: verify the account through the real verification API so
+	 *  booking requests pass the verified-email gate. Idempotent: a re-run
+	 *  finds the account already verified. */
+	private void verifyAccount(String email) throws Exception {
+		entityManager.clear();
+		UserEntity user = userRepository.findByEmailIgnoreCase(email).orElseThrow();
+		if (user.isEmailVerified()) {
+			return;
+		}
+		if (user.getVerificationToken() != null) {
+			mockMvc.perform(get("/api/auth/verify").param("token", user.getVerificationToken()))
+					.andExpect(status().isOk());
+		} else {
+			user.setEmailVerified(true);
+			userRepository.saveAndFlush(user);
+		}
+	}
+
 	private String bearer() throws Exception {
 		signupAccount();
+		verifyAccount(TEST_EMAIL);
 		return "Bearer " + loginToken();
 	}
 

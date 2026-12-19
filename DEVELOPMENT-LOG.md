@@ -65,3 +65,56 @@ Each entry records what changed, which files were touched and how it was verifie
   URL. The integration tests now use next Monday, which may not be empty on a
   shared dev database with real bookings.
 - Commit: `fix(booking): enforce booking horizon and cover overlapping starts`
+
+## Phase 3.1 — Verification gate
+
+- Date: 2026-12-19
+- Status: implemented and verified; commit pending approval
+- Files changed:
+  - `backend/src/main/java/com/salon/service/BookingService.java`
+  - `backend/src/main/java/com/salon/service/ReviewService.java`
+  - `backend/src/main/java/com/salon/controller/PublicController.java`
+  - `backend/src/test/java/com/salon/service/BookingServiceRaceTest.java`
+  - `backend/src/test/java/com/salon/BookingApiIntegrationTest.java`
+  - `backend/src/test/java/com/salon/BookingOverlapRaceTest.java`
+  - `backend/src/test/java/com/salon/LegacyBookingGateTest.java`
+  - `backend/src/test/java/com/salon/ReviewApiIntegrationTest.java`
+  - `backend/src/test/java/com/salon/VerificationGateApiIntegrationTest.java` (new file)
+  - `README.md` (test count only)
+  - `REMEDIATION-TRACKER.md`
+  - `DEVELOPMENT-LOG.md`
+- What changed:
+  - Added a verified-email check as the first step in
+    `BookingService.createBooking`, before the email and date checks. An
+    unverified owner gets 403 with `Please verify your email address before
+    booking. Check your inbox for the verification link.`
+  - Added a verified-email check in `ReviewService.createReview` before the
+    booking lookup. An unverified owner gets 403 with `Please verify your
+    email address before leaving a review. Check your inbox for the
+    verification link.`
+  - Left GET, list, cancel and reschedule booking behaviour unchanged. No
+    schema change and no frontend change.
+  - Updated outdated comments and Javadoc in the two services and
+    `PublicController`.
+  - Updated existing test fixtures (`BookingApiIntegrationTest`,
+    `BookingOverlapRaceTest`, `ReviewApiIntegrationTest`) to verify their
+    accounts through `GET /api/auth/verify`. In `LegacyBookingGateTest`, the
+    unverified create now expects 403 and creates no row; the account's own
+    booking is inserted directly through the repository.
+  - Added an unverified-owner unit test in `BookingServiceRaceTest`: 403
+    before email and date validation, and `save` is never called.
+  - Added `VerificationGateApiIntegrationTest`: unverified booking and review
+    return 403 with the exact messages and create no database rows (the review
+    check fires before the booking lookup); after `GET /api/auth/verify`, the
+    same bearer token can create a booking (201) and a review (201).
+  - Updated the README test count from 108 to 113.
+- Verification:
+  - `./mvnw -o test-compile` → BUILD SUCCESS
+  - Targeted run `./mvnw -o test -Dtest=BookingServiceRaceTest,VerificationGateApiIntegrationTest,BookingApiIntegrationTest,BookingOverlapRaceTest,LegacyBookingGateTest,ReviewApiIntegrationTest` → 45 tests, 0 failures, 0 errors
+  - Full suite `./mvnw -o test` → 113 tests, 0 failures, 0 errors
+- Remaining issues: both runs used the configured database URL
+  (`spring.datasource.url`), not a separately verified `SalonBooking_Test` URL.
+  The signup page still lets an unverified user continue into the booking
+  wizard and sees the 403 only at submit; the frontend change is out of scope.
+- Commit: `fix(auth): require verified email before booking and reviewing`
+  (pending approval)

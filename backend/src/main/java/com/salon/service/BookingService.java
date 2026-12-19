@@ -45,6 +45,8 @@ public class BookingService {
 	 * needs. {@code verified} comes from users.email_verified — an unverified
 	 * account must not inherit bookings that existed before the account did
 	 * (signup-email matching alone proves nothing about legacy rows).
+	 * PHASE 3.1: an unverified account also cannot create a booking or a
+	 * review.
 	 */
 	public record BookingOwner(String email, boolean verified, java.time.LocalDateTime accountCreatedAt) {
 
@@ -70,11 +72,16 @@ public class BookingService {
 
 	@Transactional
 	public BookingResponse createBooking(BookingRequest req, BookingOwner owner) {
+		// PHASE 3.1: booking requires a verified email account. Checked first,
+		// before email/date validation, so an unverified caller always gets
+		// this 403 regardless of the payload.
+		if (!owner.verified()) {
+			throw ApiException.forbidden(
+					"Please verify your email address before booking. Check your inbox for the verification link.");
+		}
 		// AUTH PHASE 3: the account is the booking's identity. The request
 		// email must BE the account email — booking for another address is a
 		// 403, and the stored email is always the token's (never client-set).
-		// (PHASE 5A: creating bookings needs no verification — the gate only
-		// protects access to bookings that pre-date the account.)
 		if (!req.email().trim().equalsIgnoreCase(owner.email())) {
 			throw ApiException.forbidden("Bookings must use your own account email (" + owner.email() + ").");
 		}

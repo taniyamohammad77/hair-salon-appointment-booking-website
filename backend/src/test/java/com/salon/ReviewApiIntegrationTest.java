@@ -41,9 +41,10 @@ import tools.jackson.databind.ObjectMapper;
  * documented override is passed; same fixtures either way).
  *
  * Fixtures (data.sql): stylist 1 = Maya, service 1 = Classic Haircut.
- * Two accounts are created through the signup API, then FIVE bookings are
- * inserted directly through the repository (the API cannot create past or
- * COMPLETED bookings):
+ * Two accounts are created through the signup API and verified through the
+ * verification API (PHASE 3.1 requires a verified email to review), then
+ * FIVE bookings are inserted directly through the repository (the API cannot
+ * create past or COMPLETED bookings):
  *   A past-CONFIRMED (owner)      → eligible via the time-based hybrid rule
  *   B past-CANCELLED (owner)      → rejected 409
  *   C FUTURE-but-COMPLETED (owner) → eligible via the manual hybrid rule
@@ -94,8 +95,8 @@ class ReviewApiIntegrationTest {
 
 	// ---------- fixtures ----------
 
-	/** Accounts FIRST (so the bookings post-date them and the Phase-5A gate
-	 *  lets the unverified owner see them), then the five bookings. */
+	/** Accounts FIRST and verified (PHASE 3.1 requires a verified email to
+	 *  review), then the five bookings. */
 	private synchronized void setupFixtures() throws Exception {
 		if (pastConfirmedId != null) {
 			return;
@@ -149,7 +150,13 @@ class ReviewApiIntegrationTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.token").isString())
 				.andReturn().getResponse().getContentAsString();
-		return objectMapper.readTree(body).get("token").asString();
+		String token = objectMapper.readTree(body).get("token").asString();
+		// PHASE 3.1: verify the account through the real verification API.
+		entityManager.clear();
+		UserEntity account = userRepository.findByEmailIgnoreCase(email).orElseThrow();
+		mockMvc.perform(get("/api/auth/verify").param("token", account.getVerificationToken()))
+				.andExpect(status().isOk());
+		return token;
 	}
 
 	private Long insertBooking(String email, String customerName, LocalDate date,

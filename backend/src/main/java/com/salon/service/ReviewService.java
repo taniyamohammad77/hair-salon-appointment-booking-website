@@ -26,6 +26,10 @@ import com.salon.service.BookingService.BookingOwner;
  * OR {@code status = COMPLETED} (the salon's manual flip in SSMS). Future /
  * active, cancelled and no-show bookings are rejected with a clean 409.
  *
+ * <p><b>Verification gate (Phase 3.1):</b> the caller must have a verified
+ * email address before leaving a review — checked before the booking lookup
+ * with a 403.
+ *
  * <p><b>Ownership + legacy gate:</b> exactly the same rules as cancel/
  * reschedule — the caller must own the booking by email, and the Phase-5A
  * gate denies unverified accounts their pre-account bookings — both with
@@ -69,6 +73,13 @@ public class ReviewService {
 	/** AUTHENTICATED: review your own genuinely-completed booking (hybrid
 	 *  rule above). Every failure is a clean 4xx with no internals. */
 	public ReviewResponse createReview(ReviewRequest request, BookingOwner owner) {
+		// PHASE 3.1: reviewing requires a verified email account. Checked
+		// before the booking lookup so an unverified caller gets this 403
+		// regardless of whether the booking exists.
+		if (!owner.verified()) {
+			throw ApiException.forbidden(
+					"Please verify your email address before leaving a review. Check your inbox for the verification link.");
+		}
 		BookingEntity booking = bookingRepository.findById(request.bookingId())
 				.orElseThrow(() -> ApiException.notFound("Not found."));
 

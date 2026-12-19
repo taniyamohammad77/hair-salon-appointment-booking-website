@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.LocalDate;
@@ -214,5 +216,33 @@ class BookingServiceRaceTest {
 				.isInstanceOf(ApiException.class)
 				.satisfies(ex -> assertThat(((ApiException) ex).getStatus().value()).isEqualTo(409))
 				.hasMessage("This time slot is no longer available.");
+	}
+
+	// ---------- PHASE 3.1: verified-email gate ----------
+
+	@Test
+	@DisplayName("verification: unverified owner create returns 403 before email/date checks and saves nothing")
+	void createUnverified_returns403_andSavesNothing() {
+		BookingService.BookingOwner unverified = new BookingService.BookingOwner(
+				"slotmath@example.com", false, LocalDateTime.now().minusDays(1));
+		String expected = "Please verify your email address before booking. "
+				+ "Check your inbox for the verification link.";
+
+		// Past date: if the date check ran first this would be 400, not 403.
+		BookingRequest pastDate = requestAt(LocalDate.now().minusDays(1), LocalTime.of(10, 0));
+		assertThatThrownBy(() -> bookingService.createBooking(pastDate, unverified))
+				.isInstanceOf(ApiException.class)
+				.satisfies(ex -> assertThat(((ApiException) ex).getStatus().value()).isEqualTo(403))
+				.hasMessage(expected);
+
+		// Foreign email: if the email check ran first this would be the email 403.
+		BookingRequest wrongEmail = new BookingRequest(SERVICE, STYLIST, FUTURE_DATE, LocalTime.of(10, 0),
+				"Test Customer", "0700000000", "other@example.com", null);
+		assertThatThrownBy(() -> bookingService.createBooking(wrongEmail, unverified))
+				.isInstanceOf(ApiException.class)
+				.satisfies(ex -> assertThat(((ApiException) ex).getStatus().value()).isEqualTo(403))
+				.hasMessage(expected);
+
+		verify(bookingRepository, never()).save(any(BookingEntity.class));
 	}
 }
