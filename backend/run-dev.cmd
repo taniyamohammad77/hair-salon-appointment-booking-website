@@ -19,4 +19,6 @@ if not exist "target\backend-0.0.1-SNAPSHOT.jar" (
   echo Jar not found - building first...
   call mvnw.cmd -q -DskipTests package || exit /b 1
 )
-java -Djava.security.properties="%~dp0dev-tls12-legacy.security" -Djava.library.path="%~dp0lib" -jar "target\backend-0.0.1-SNAPSHOT.jar"
+rem --spring.profiles.active=dev enables the dev verification-link log fallback
+rem (full link logged only when SMTP is also unconfigured).
+java -Djava.security.properties="%~dp0dev-tls12-legacy.security" -Djava.library.path="%~dp0lib" -jar "target\backend-0.0.1-SNAPSHOT.jar" --spring.profiles.active=dev

@@ -2,8 +2,9 @@
    PHASE 5 — EMAIL VERIFICATION PAGE (verify.html)
    --------------------------------------------------------------------------
    Three entry modes, read from the URL — never invented:
-     - ?token=<t>     the emailed link: GET /api/auth/verify?token= is
-                      called ONCE, then the result is rendered honestly
+     - ?token=<t>     the emailed link: the page reads the token once and
+                      POSTs it to /api/auth/verify as {token}, then the
+                      result is rendered honestly
                       (success / expired / already used / unreachable).
                       On success the token is stripped from the URL so a
                       refresh can't replay a consumed link and show a

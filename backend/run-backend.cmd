@@ -44,7 +44,9 @@ if not exist "dev-tls12-legacy.security" (
 
 echo [run-backend] %date% %time% launching existing jar via permanent setup >> backend-dev.log
 
-java -Djava.security.properties=dev-tls12-legacy.security -Djava.library.path=lib -jar "%JAR%" >> backend-dev.log 2>&1
+rem --spring.profiles.active=dev enables the dev verification-link log fallback
+rem (full link logged only when SMTP is also unconfigured).
+java -Djava.security.properties=dev-tls12-legacy.security -Djava.library.path=lib -jar "%JAR%" --spring.profiles.active=dev >> backend-dev.log 2>&1
 
 rem Reaching here means the JVM exited (crash or external stop). Log it and
 rem exit; the supervisor loop notices the dead port and relaunches.

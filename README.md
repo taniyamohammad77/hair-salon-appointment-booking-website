@@ -21,13 +21,16 @@ implemented and verified** (public `GET /api/reviews` + authenticated
 when it is CONFIRMED and has already ended, or was marked COMPLETED. The
 homepage renders real reviews with an honest empty state; My Visits posts
 them), and **automated email verification — implemented and tested** (signup
-issues a 24-hour single-use token, `GET /api/auth/verify` consumes it,
+issues a 24-hour single-use token, only its SHA-256 hash is stored, and
+`POST /api/auth/verify` with body `{token}` consumes it;
 `POST /api/auth/resend-verification` rotates it behind a 5/min/IP limit.
-Without SMTP configured, links are written to the backend log — the dev
-fallback; set `spring.mail.*` for real delivery. Full suite: 113/113 green,
+Without SMTP configured, the full verification link is written to the backend
+log ONLY when the `dev` Spring profile is active (the local launchers pass
+`--spring.profiles.active=dev`); otherwise only a warning with the email is
+logged. Set `spring.mail.*` for real delivery. Full suite: 123/123 green,
 0 failures). **Not implemented — do not assume:** HTTPS, production hosting,
-GitHub Pages serving, a configured SMTP provider (the flow runs in dev-log
-mode until one is set).
+GitHub Pages serving, a configured SMTP provider (the flow runs in the
+dev-profile log fallback until one is set).
 
 ## Stack
 
@@ -82,7 +85,9 @@ Rotating the key invalidates all existing sessions (users simply log in again).
 
 **Backend** (from `backend/`): `./run-dev.sh` (Git Bash) or `run-dev.cmd`
 (cmd/PowerShell). First run builds the jar and downloads the Windows-auth DLL
-into `backend/lib/`. Seed data (`data.sql`) loads automatically and is
+into `backend/lib/`. All local launchers pass `--spring.profiles.active=dev`,
+so with no SMTP host configured the full verification link is logged by the
+backend. Seed data (`data.sql`) loads automatically and is
 idempotent. Check: `curl http://localhost:8080/api/health` → `{"status":"up"}`.
 
 **Frontend:** double-click `start-frontend.cmd` (or `npm run dev`) →
@@ -115,7 +120,7 @@ All JSON under `/api`.
 | POST | `/auth/signup` | create account (password min 8, BCrypt-hashed); issues + emails a verification token |
 | POST | `/auth/login` | returns a 7-day HMAC-SHA256 bearer token (`verified` flag included) |
 | GET | `/auth/me` | revalidate the current session |
-| GET | `/auth/verify?token=` | consume an emailed verification token (24 h, single-use); 400 on invalid/used/expired |
+| POST | `/auth/verify` | body `{token}`: consume an emailed verification token (24 h, single-use; only the SHA-256 hash is stored); 400 on invalid/used/expired, 405 on GET |
 | POST | `/auth/resend-verification` | rotate + resend the link (rate-limited 5/min/IP); always one generic message — no account enumeration |
 
 Send the token as `Authorization: Bearer <token>`. The frontend keeps it in
@@ -145,7 +150,8 @@ shows the "check your email" notice before continuing.
   are hidden from **unverified** accounts — they're filtered from the list,
   and direct get/cancel/reschedule returns the same generic 403. Until
   Phase 5 the salon flipped `users.email_verified = 1` manually; now the
-  emailed verification link (`GET /api/auth/verify`) sets it automatically.
+  emailed verification page (`POST /api/auth/verify` with body `{token}`)
+  sets it automatically.
   A user's own post-signup bookings are always visible.
 
 **Errors:** 400 validation (+ `fields`), 404 unknown id, 409 slot already
@@ -217,7 +223,7 @@ backend/
 ├── src/main/resources/
 │   ├── application.yml         ← DB connection + ${AMORE_TOKEN_SECRET:}
 │   └── data.sql                ← idempotent seed (services/stylists/shifts)
-├── src/test/java/com/salon/    ← 113 tests (unit + integration)
+├── src/test/java/com/salon/    ← 123 tests (unit + integration)
 ├── run-dev.sh / run-dev.cmd    ← start with the correct JVM flags
 └── dev-tls12-legacy.security   ← dev-only TLS override
 start-frontend.cmd · serve-frontend.js · package.json   ← frontend dev server (:8081)

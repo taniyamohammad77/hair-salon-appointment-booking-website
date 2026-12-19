@@ -1,5 +1,8 @@
 package com.salon;
 
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -9,38 +12,47 @@ import java.time.LocalDateTime;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.salon.entity.UserEntity;
 import com.salon.repository.UserRepository;
+import com.salon.service.VerificationService;
 
 import jakarta.persistence.EntityManager;
 
 /**
- * PHASE 5 — email verification API integration tests: MockMvc → controller →
- * VerificationService → JPA → the real local SQL Server, same conventions as
- * {@link AuthApiIntegrationTest} (real commits, ordered, self-cleaning).
+ * PHASE 5 / 3.2 — email verification API integration tests: MockMvc →
+ * controller → VerificationService → JPA → the real local SQL Server, same
+ * conventions as {@link AuthApiIntegrationTest} (real commits, ordered,
+ * self-cleaning).
  *
- * Covered end-to-end: token issued at signup (shape + expiry + unverified)
- * and never leaked by any response · resend rotates the token with ONE
- * generic message (anti-enumeration, asserted by message equality) ·
- * verify succeeds once and consumes the token · the rotated-away old token,
- * the consumed token, unknown tokens and a missing param are all rejected
- * with 400 · an expired token is rejected AND cleared · an already-verified
- * account with an outstanding token gets idempotent success · resend for a
- * verified account issues no new token. The rate limit on resend (429 +
- * Retry-After) is pinned by RateLimitEndpointScopingTest (zeroed limiter);
- * integration runs use the raised test limits like every other suite.
+ * Covered end-to-end: signup issues a raw token whose SHA-256 hash (never the
+ * raw token) is stored, with a future expiry and an unverified flag, and no
+ * response leaks it · resend rotates the stored hash with ONE generic message
+ * (anti-enumeration, asserted by message equality) · verify (POST {token})
+ * succeeds once and consumes the hash · the rotated-away raw token, the
+ * consumed raw token, unknown tokens, a missing body and a blank token are all
+ * rejected with 400 · an expired token is rejected AND cleared · an
+ * already-verified account with an outstanding token gets idempotent success ·
+ * resend for a verified account issues no new token · GET /api/auth/verify
+ * returns 405. The raw token is captured from the outgoing mail call with a
+ * Mockito spy, because the DB only holds its hash. The rate limit on resend
+ * (429 + Retry-After) is pinned by RateLimitEndpointScopingTest (zeroed
+ * limiter); verify stays unlimited in Phase 3.2.
  *
  * Self-cleaning: the @AfterAll hook deletes the ONE account this class
  * creates (fixed test email) — same guarantee as AuthApiIntegrationTest.
@@ -65,11 +77,10 @@ class EmailVerificationApiIntegrationTest {
 
 	private static final Pattern HEX64 = Pattern.compile("^[0-9a-f]{64}$");
 
-	/** Captured across ordered tests: the token killed by the resend (order 2)
-	 *  and the token consumed by the successful verify (order 4), so their
-	 *  REPLAYS below are real regression probes, not stand-ins. */
-	private static String rotatedAwayToken;
-	private static String consumedToken;
+	/** Captured raw tokens across ordered tests. */
+	private static String currentRawToken;
+	private static String rotatedAwayRawToken;
+	private static String consumedRawToken;
 
 	@Autowired
 	private MockMvc mockMvc;
@@ -79,6 +90,28 @@ class EmailVerificationApiIntegrationTest {
 
 	@Autowired
 	private EntityManager entityManager;
+
+	/** Spy so the outgoing raw token can be captured: the DB only has its hash. */
+	@MockitoSpyBean
+	private VerificationService verificationService;
+
+	@BeforeEach
+	void clearSpyInvocations() {
+		clearInvocations(verificationService);
+	}
+
+	/** Raw token passed to the last sendVerificationEmail call in this test. */
+	private String capturedRawToken() {
+		ArgumentCaptor<String> raw = ArgumentCaptor.forClass(String.class);
+		ArgumentCaptor<UserEntity> user = ArgumentCaptor.forClass(UserEntity.class);
+		verify(verificationService, atLeastOnce()).sendVerificationEmail(user.capture(), raw.capture());
+		return raw.getValue();
+	}
+
+	private static MockHttpServletRequestBuilder verifyPost(String token) {
+		return post("/api/auth/verify").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"token\": \"" + token + "\"}");
+	}
 
 	/** Fresh read of the account (no OSIV, no wrapping tx → no L1 cache). */
 	private UserEntity reloadUser() {
@@ -90,7 +123,7 @@ class EmailVerificationApiIntegrationTest {
 
 	@Test
 	@Order(1)
-	void signup_issuesUnverifiedAccountWithTokenAndExpiry_neverLeaksEither() throws Exception {
+	void signup_issuesUnverifiedAccount_storesOnlyHash_neverLeaksRawToken() throws Exception {
 		mockMvc.perform(post("/api/auth/signup").contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{
@@ -106,11 +139,21 @@ class EmailVerificationApiIntegrationTest {
 				.andExpect(jsonPath("$.tokenExpiryDate").doesNotExist())
 				.andExpect(jsonPath("$.password").doesNotExist());
 
+		String raw = capturedRawToken();
+		currentRawToken = raw;
+		org.junit.jupiter.api.Assertions.assertTrue(HEX64.matcher(raw).matches(),
+				"raw token must be 64 lowercase hex chars");
+
 		UserEntity user = reloadUser();
 		org.junit.jupiter.api.Assertions.assertNotNull(user.getVerificationToken());
 		org.junit.jupiter.api.Assertions.assertTrue(
 				HEX64.matcher(user.getVerificationToken()).matches(),
-				"token must be 64 lowercase hex chars");
+				"stored hash must be 64 lowercase hex chars");
+		org.junit.jupiter.api.Assertions.assertEquals(
+				VerificationService.hashToken(raw), user.getVerificationToken(),
+				"the DB must store only the SHA-256 hash of the raw token");
+		org.junit.jupiter.api.Assertions.assertNotEquals(raw, user.getVerificationToken(),
+				"the raw token must never be stored in the DB");
 		org.junit.jupiter.api.Assertions.assertNotNull(user.getTokenExpiryDate());
 		org.junit.jupiter.api.Assertions.assertTrue(user.getTokenExpiryDate().isAfter(LocalDateTime.now()),
 				"expiry must be in the future");
@@ -121,9 +164,10 @@ class EmailVerificationApiIntegrationTest {
 
 	@Test
 	@Order(2)
-	void resend_unverifiedAccount_rotatesToken_andReturnsGenericMessage() throws Exception {
-		String oldToken = reloadUser().getVerificationToken();
-		rotatedAwayToken = oldToken;
+	void resend_unverifiedAccount_rotatesTokenHash_andReturnsGenericMessage() throws Exception {
+		String oldRaw = currentRawToken;
+		String oldHash = reloadUser().getVerificationToken();
+		rotatedAwayRawToken = oldRaw;
 
 		mockMvc.perform(post("/api/auth/resend-verification").contentType(MediaType.APPLICATION_JSON)
 				.content("""
@@ -132,9 +176,18 @@ class EmailVerificationApiIntegrationTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.message").value(GENERIC_RESEND_MSG));
 
-		UserEntity user = reloadUser();
-		org.junit.jupiter.api.Assertions.assertNotEquals(oldToken, user.getVerificationToken(),
+		String newRaw = capturedRawToken();
+		currentRawToken = newRaw;
+		org.junit.jupiter.api.Assertions.assertNotEquals(oldRaw, newRaw,
 				"resend must rotate (invalidate) the previous link");
+
+		UserEntity user = reloadUser();
+		org.junit.jupiter.api.Assertions.assertNotEquals(oldHash, user.getVerificationToken(),
+				"resend must store a new hash");
+		org.junit.jupiter.api.Assertions.assertEquals(
+				VerificationService.hashToken(newRaw), user.getVerificationToken());
+		org.junit.jupiter.api.Assertions.assertNotEquals(newRaw, user.getVerificationToken(),
+				"the raw token must never be stored in the DB");
 		org.junit.jupiter.api.Assertions.assertTrue(
 				HEX64.matcher(user.getVerificationToken()).matches());
 		org.junit.jupiter.api.Assertions.assertTrue(user.getTokenExpiryDate().isAfter(LocalDateTime.now()));
@@ -143,10 +196,10 @@ class EmailVerificationApiIntegrationTest {
 
 	@Test
 	@Order(3)
-	void verify_withRotatedAwayOldToken_returns400() throws Exception {
+	void verify_withRotatedAwayOldRawToken_returns400() throws Exception {
 		// Order 2 rotated the token — the original signup link must be dead
 		// even though it never expired and was never used.
-		mockMvc.perform(get("/api/auth/verify").param("token", rotatedAwayToken))
+		mockMvc.perform(verifyPost(rotatedAwayRawToken))
 				.andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.error").value(INVALID_MSG));
 	}
@@ -155,11 +208,10 @@ class EmailVerificationApiIntegrationTest {
 
 	@Test
 	@Order(4)
-	void verify_withCurrentToken_marksVerified_andClearsToken() throws Exception {
-		String token = reloadUser().getVerificationToken();
-		consumedToken = token;
+	void verify_withCurrentRawToken_marksVerified_andClearsStoredHash() throws Exception {
+		consumedRawToken = currentRawToken;
 
-		mockMvc.perform(get("/api/auth/verify").param("token", token))
+		mockMvc.perform(verifyPost(consumedRawToken))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.verified").value(true))
 				.andExpect(jsonPath("$.message").isString())
@@ -169,15 +221,15 @@ class EmailVerificationApiIntegrationTest {
 		UserEntity user = reloadUser();
 		org.junit.jupiter.api.Assertions.assertTrue(user.isEmailVerified());
 		org.junit.jupiter.api.Assertions.assertNull(user.getVerificationToken(),
-				"token must be consumed on success (single use)");
+				"token hash must be consumed on success (single use)");
 		org.junit.jupiter.api.Assertions.assertNull(user.getTokenExpiryDate());
 	}
 
 	@Test
 	@Order(5)
-	void verify_withConsumedToken_returns400() throws Exception {
+	void verify_withConsumedRawToken_returns400() throws Exception {
 		// Exact replay of order 4's link — single-use means SINGLE use.
-		mockMvc.perform(get("/api/auth/verify").param("token", consumedToken))
+		mockMvc.perform(verifyPost(consumedRawToken))
 				.andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.error").value(INVALID_MSG));
 	}
@@ -203,13 +255,14 @@ class EmailVerificationApiIntegrationTest {
 
 	@Test
 	@Order(7)
-	void verify_expiredToken_returns400_andClearsToken() throws Exception {
+	void verify_expiredToken_returns400_andClearsStoredHash() throws Exception {
+		String expiredRaw = "a".repeat(64);
 		UserEntity user = reloadUser();
-		user.setVerificationToken("a".repeat(64));
+		user.setVerificationToken(VerificationService.hashToken(expiredRaw));
 		user.setTokenExpiryDate(LocalDateTime.now().minusMinutes(1));
 		userRepository.save(user);
 
-		mockMvc.perform(get("/api/auth/verify").param("token", "a".repeat(64)))
+		mockMvc.perform(verifyPost(expiredRaw))
 				.andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.error").value(EXPIRED_MSG));
 
@@ -226,12 +279,13 @@ class EmailVerificationApiIntegrationTest {
 	void verify_alreadyVerifiedAccountWithOutstandingToken_isIdempotentSuccess() throws Exception {
 		// Simulates the salon flipping email_verified manually (the old
 		// workflow) while a signup token was still outstanding.
+		String outstandingRaw = "b".repeat(64);
 		UserEntity user = reloadUser();
-		user.setVerificationToken("b".repeat(64));
+		user.setVerificationToken(VerificationService.hashToken(outstandingRaw));
 		user.setTokenExpiryDate(LocalDateTime.now().plusHours(1));
 		userRepository.save(user);
 
-		mockMvc.perform(get("/api/auth/verify").param("token", "b".repeat(64)))
+		mockMvc.perform(verifyPost(outstandingRaw))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.verified").value(true))
 				.andExpect(jsonPath("$.message").value("This email is already verified."));
@@ -296,15 +350,16 @@ class EmailVerificationApiIntegrationTest {
 
 	@Test
 	@Order(12)
-	void verify_withoutTokenParam_returns400() throws Exception {
-		mockMvc.perform(get("/api/auth/verify"))
-				.andExpect(status().isBadRequest());
+	void verify_withoutRequestBody_returns400_genericMessage() throws Exception {
+		mockMvc.perform(post("/api/auth/verify"))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.error").value(INVALID_MSG));
 	}
 
 	@Test
 	@Order(13)
 	void verify_unknownToken_returns400_genericMessage() throws Exception {
-		mockMvc.perform(get("/api/auth/verify").param("token", "f".repeat(64)))
+		mockMvc.perform(verifyPost("f".repeat(64)))
 				.andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.error").value(INVALID_MSG));
 	}
@@ -312,9 +367,27 @@ class EmailVerificationApiIntegrationTest {
 	@Test
 	@Order(14)
 	void verify_blankToken_returns400_genericMessage() throws Exception {
-		mockMvc.perform(get("/api/auth/verify").param("token", "   "))
+		mockMvc.perform(verifyPost("   "))
 				.andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.error").value(INVALID_MSG));
+	}
+
+	@Test
+	@Order(15)
+	void verify_emptyJsonBody_returns400_genericMessage() throws Exception {
+		mockMvc.perform(post("/api/auth/verify").contentType(MediaType.APPLICATION_JSON)
+				.content("{}"))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.error").value(INVALID_MSG));
+	}
+
+	@Test
+	@Order(16)
+	void verify_withGetRequest_returns405() throws Exception {
+		// PHASE 3.2: verification is POST only; the token must not ride in a URL.
+		mockMvc.perform(get("/api/auth/verify").param("token", "f".repeat(64)))
+				.andExpect(status().isMethodNotAllowed())
+				.andExpect(jsonPath("$.error").exists());
 	}
 
 	// ---------- cleanup ----------

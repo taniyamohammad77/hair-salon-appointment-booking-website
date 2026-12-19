@@ -1,5 +1,8 @@
 package com.salon.service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Locale;
@@ -8,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
@@ -24,16 +28,20 @@ import com.salon.repository.UserRepository;
  *
  * <p>Flow: signup issues a single-use CSPRNG token (32 random bytes → 64
  * hex chars, {@code SecureRandom}) with a 24-hour expiry and dispatches a
- * verification link; {@code GET /api/auth/verify?token=} consumes it and
- * sets {@code email_verified = 1}; {@code POST /api/auth/resend-verification}
- * rotates the token for an unverified account (rate-limited per IP by the
- * interceptor, 5/min by default).
+ * verification link; {@code POST /api/auth/verify} with the raw token in the
+ * JSON body consumes it and sets {@code email_verified = 1}; {@code POST
+ * /api/auth/resend-verification} rotates the token for an unverified account
+ * (rate-limited per IP by the interceptor, 5/min by default).
  *
  * <p>SECURITY invariants:
  * <ul>
  *   <li>Verification tokens are generated from {@link SecureRandom} only —
  *       never predictable, never derived from user data, never returned by
  *       any API response (the entity's token column has no DTO mapping).</li>
+ *   <li>Only the SHA-256 hash (lowercase hex) of the token is stored in the
+ *       database. The raw token exists only in the emailed link, so a
+ *       database leak does not expose usable verification links. Incoming
+ *       raw tokens are hashed before lookup.</li>
  *   <li>A token is single-use: consumed on success or on expiry, so a leaked
  *       link cannot be replayed.</li>
  *   <li>The resend response is ONE generic message whether the email exists,
@@ -47,8 +55,10 @@ import com.salon.repository.UserRepository;
  * <p>Dispatch modes (checked per send): SMTP when {@code spring.mail.host}
  * is configured (standard Spring Boot {@code spring.mail.*} properties, e.g.
  * {@code SPRING_MAIL_HOST}/{@code SPRING_MAIL_USERNAME}/{@code SPRING_MAIL_PASSWORD}
- * env vars); otherwise a DEV-LOG fallback that writes the link to the backend
- * log — local flows stay fully testable with zero email credentials.
+ * env vars); otherwise, when the {@code dev} Spring profile is active, a
+ * DEV-LOG fallback writes the full link to the backend log so local flows
+ * stay testable with zero email credentials. Without the {@code dev} profile
+ * only a warning with the email address is logged — never the token or link.
  */
 @Service
 public class VerificationService {
@@ -59,6 +69,7 @@ public class VerificationService {
 	private static final int TOKEN_BYTES = 32;
 	private static final SecureRandom RANDOM = new SecureRandom();
 	private static final char[] HEX = "0123456789abcdef".toCharArray();
+	private static final String DEV_PROFILE = "dev";
 
 	static final String INVALID_LINK_MSG =
 			"This verification link is invalid or has already been used.";
@@ -76,6 +87,7 @@ public class VerificationService {
 	private final String fromAddress;
 	/** Blank (the default) = SMTP not configured → dev-log dispatch mode. */
 	private final String mailHost;
+	private final Environment environment;
 
 	public VerificationService(
 			UserRepository userRepository,
@@ -84,40 +96,53 @@ public class VerificationService {
 			@Value("${salon.mail.verify-link-base-url:http://localhost:8081/verify.html}")
 					String verifyLinkBaseUrl,
 			@Value("${salon.mail.from:no-reply@amore-salon.example}") String fromAddress,
-			@Value("${spring.mail.host:}") String mailHost) {
+			@Value("${spring.mail.host:}") String mailHost,
+			Environment environment) {
 		this.userRepository = userRepository;
 		this.mailSender = mailSender;
 		this.ttlMinutes = ttlMinutes > 0 ? ttlMinutes : 1440;
 		this.verifyLinkBaseUrl = verifyLinkBaseUrl;
 		this.fromAddress = fromAddress;
 		this.mailHost = mailHost;
+		this.environment = environment;
 	}
 
 	/**
 	 * PHASE 5 (signup): stamp a fresh token + expiry onto the entity BEFORE
-	 * it is first saved — one insert, no follow-up update.
+	 * it is first saved — one insert, no follow-up update. Only the SHA-256
+	 * hash is stored on the entity; the raw token is returned so the caller
+	 * can build the emailed link and is never persisted.
 	 */
-	public void issueToken(UserEntity user) {
-		user.setVerificationToken(newToken());
+	public String issueToken(UserEntity user) {
+		String rawToken = newToken();
+		user.setVerificationToken(hashToken(rawToken));
 		user.setTokenExpiryDate(LocalDateTime.now().plusMinutes(ttlMinutes));
+		return rawToken;
 	}
 
 	/**
-	 * Deliver the link for the token currently on the entity. NEVER throws —
-	 * see class javadoc (dispatch failure must not fail signup or leak
-	 * account existence through differing resend responses).
+	 * Deliver the link built from the raw {@code token} (the stored value is
+	 * its hash). NEVER throws — see class javadoc (dispatch failure must not
+	 * fail signup or leak account existence through differing resend
+	 * responses).
 	 */
-	public void sendVerificationEmail(UserEntity user) {
-		String token = user.getVerificationToken();
-		if (token == null) {
+	public void sendVerificationEmail(UserEntity user, String rawToken) {
+		if (rawToken == null) {
 			return; // nothing to send (already verified / legacy account)
 		}
 		String link = verifyLinkBaseUrl
-				+ (verifyLinkBaseUrl.contains("?") ? "&" : "?") + "token=" + token;
+				+ (verifyLinkBaseUrl.contains("?") ? "&" : "?") + "token=" + rawToken;
 		if (mailHost == null || mailHost.isBlank()) {
-			// DEV-LOG fallback: no SMTP configured (the local default).
-			// The link lands in the backend log so the flow stays testable.
-			log.info("[DEV MAIL] verification link for {}: {}", user.getEmail(), link);
+			// No SMTP configured (the local default).
+			if (isDevProfile()) {
+				// DEV-LOG fallback: only in the dev profile does the full link
+				// land in the backend log so the flow stays testable.
+				log.info("[DEV MAIL] validation link for {}: {}", user.getEmail(), link);
+			} else {
+				// Never log the token or link outside the dev profile.
+				log.warn("Verification email for {} was not sent: SMTP is not configured. "
+						+ "Run with the dev profile active to log the full link.", user.getEmail());
+			}
 			return;
 		}
 		JavaMailSender sender = mailSender.getIfAvailable();
@@ -147,8 +172,9 @@ public class VerificationService {
 	}
 
 	/**
-	 * GET /api/auth/verify — consume the token. Outcomes: success (marks
-	 * verified, clears the token) · idempotent success for an already
+	 * POST /api/auth/verify — consume the raw token. The incoming token is
+	 * trimmed and hashed (SHA-256), then looked up by hash. Outcomes: success
+	 * (marks verified, clears the token) · idempotent success for an already
 	 * verified account · 400 for unknown/used tokens · 400 for expired
 	 * tokens (also cleared so they cannot be retried).
 	 */
@@ -156,7 +182,7 @@ public class VerificationService {
 		if (token == null || token.isBlank()) {
 			throw ApiException.badRequest(INVALID_LINK_MSG);
 		}
-		UserEntity user = userRepository.findByVerificationToken(token.trim())
+		UserEntity user = userRepository.findByVerificationToken(hashToken(token.trim()))
 				.orElseThrow(() -> ApiException.badRequest(INVALID_LINK_MSG));
 
 		LocalDateTime expiry = user.getTokenExpiryDate();
@@ -192,12 +218,17 @@ public class VerificationService {
 		String normalized = email.trim().toLowerCase(Locale.ROOT);
 		userRepository.findByEmailIgnoreCase(normalized).ifPresent(user -> {
 			if (!user.isEmailVerified()) {
-				issueToken(user); // rotates: the previous link dies immediately
+				String rawToken = issueToken(user); // rotates: the previous link dies immediately
 				userRepository.save(user);
-				sendVerificationEmail(user);
+				sendVerificationEmail(user, rawToken);
 			}
 		});
 		return new MessageResponse(GENERIC_RESEND_MSG);
+	}
+
+	/** True only when the {@code dev} Spring profile is active. */
+	private boolean isDevProfile() {
+		return environment != null && environment.matchesProfiles(DEV_PROFILE);
 	}
 
 	/** Single-use CSPRNG token: 64 lowercase hex chars (256 bits). */
@@ -209,5 +240,24 @@ public class VerificationService {
 			sb.append(HEX[(b >> 4) & 0xF]).append(HEX[b & 0xF]);
 		}
 		return sb.toString();
+	}
+
+	/**
+	 * SHA-256 hash of a raw token as 64 lowercase hex chars (fits
+	 * NVARCHAR(64)). Deterministic: the same raw token always yields the same
+	 * stored value, so lookup by hash works without keeping the raw token.
+	 */
+	public static String hashToken(String rawToken) {
+		try {
+			MessageDigest digest = MessageDigest.getInstance("SHA-256");
+			byte[] hash = digest.digest(rawToken.getBytes(StandardCharsets.UTF_8));
+			StringBuilder sb = new StringBuilder(hash.length * 2);
+			for (byte b : hash) {
+				sb.append(HEX[(b >> 4) & 0xF]).append(HEX[b & 0xF]);
+			}
+			return sb.toString();
+		} catch (NoSuchAlgorithmException e) {
+			throw new IllegalStateException("SHA-256 is not available", e);
+		}
 	}
 }

@@ -260,9 +260,10 @@ BEGIN
         created_at     DATETIME2      NOT NULL
                        CONSTRAINT DF_users_created DEFAULT(SYSUTCDATETIME()),
 
-        /* PHASE 5: automated email verification — random single-use token
-           issued at signup, emailed as a link; NULL once verified or when
-           no verification is pending (legacy/manual accounts). */
+        /* PHASE 5 / 3.2: automated email verification — random single-use
+           token issued at signup, emailed as a link; only its SHA-256 hash
+           (64 hex chars) is stored here. NULL once verified or when no
+           verification is pending (legacy/manual accounts). */
         verification_token NVARCHAR(64) NULL,
         token_expiry_date  DATETIME2    NULL,
 
@@ -286,10 +287,11 @@ END;
 GO
 
 /* PHASE 5 migration: automated email verification replaces the manual
-   flag flip. A CSPRNG token (64 hex chars) is stored per unverified
-   signup with an expiry; GET /api/auth/verify consumes it and sets
-   email_verified = 1. Nullable: verified / legacy accounts have no token.
-   Guarded: safe to re-run. */
+   flag flip. The SHA-256 hash (64 hex chars) of a CSPRNG token is stored
+   per unverified signup with an expiry; POST /api/auth/verify hashes the
+   incoming raw token, matches it, and sets email_verified = 1. No DDL
+   change in Phase 3.2: the hash also fits NVARCHAR(64). Nullable: verified
+   / legacy accounts have no token. Guarded: safe to re-run. */
 IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.users') AND name = N'verification_token')
 BEGIN
     ALTER TABLE dbo.users

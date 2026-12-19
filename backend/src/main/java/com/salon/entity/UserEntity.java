@@ -45,9 +45,10 @@ public class UserEntity {
 	@Column(name = "email_verified", nullable = false)
 	private boolean emailVerified;
 
-	/** PHASE 5: single-use email-verification token (CSPRNG, 64 hex chars),
-	 *  issued at signup and consumed by GET /api/auth/verify. Null once
-	 *  verified (or for legacy/manual accounts). Never returned by any API. */
+	/** PHASE 5 / 3.2: SHA-256 hash (64 lowercase hex chars) of the single-use
+	 *  email-verification token. The raw token is only in the emailed link and
+	 *  is never stored or returned by any API. Consumed by POST
+	 *  /api/auth/verify; null once verified (or for legacy/manual accounts). */
 	@Column(name = "verification_token", length = 64)
 	private String verificationToken;
 

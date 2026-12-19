@@ -1,6 +1,5 @@
 package com.salon;
 
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -28,6 +27,7 @@ import com.salon.entity.UserEntity;
 import com.salon.repository.BookingRepository;
 import com.salon.repository.ReviewRepository;
 import com.salon.repository.UserRepository;
+import com.salon.service.VerificationService;
 
 import jakarta.persistence.EntityManager;
 import tools.jackson.databind.ObjectMapper;
@@ -44,7 +44,7 @@ import tools.jackson.databind.ObjectMapper;
  *   - POST /api/reviews → 403 with the review verification message BEFORE the
  *     booking lookup (an unknown booking id returns the verification 403, not
  *     404) and no review row is created.
- * The account is then verified through the real GET /api/auth/verify API.
+ * The account is then verified through the real POST /api/auth/verify API.
  * The same bearer token can now create a booking (201) and review an own
  * past booking (201).
  *
@@ -229,9 +229,16 @@ class VerificationGateApiIntegrationTest {
 	@Order(3)
 	void verified_accountCanCreateBooking_returns201() throws Exception {
 		setup();
+		// PHASE 3.2: the DB stores only a token hash, so hash a known raw test
+		// token onto the account and post the raw token to the verify API.
 		entityManager.clear();
 		UserEntity account = userRepository.findByEmailIgnoreCase(TEST_EMAIL).orElseThrow();
-		mockMvc.perform(get("/api/auth/verify").param("token", account.getVerificationToken()))
+		String rawToken = VerificationService.hashToken(TEST_EMAIL);
+		account.setVerificationToken(VerificationService.hashToken(rawToken));
+		account.setTokenExpiryDate(LocalDateTime.now().plusHours(1));
+		userRepository.saveAndFlush(account);
+		mockMvc.perform(post("/api/auth/verify").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"token\": \"" + rawToken + "\"}"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.verified").value(true));
 

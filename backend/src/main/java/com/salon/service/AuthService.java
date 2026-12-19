@@ -58,9 +58,11 @@ public class AuthService {
 		user.setEmail(email);
 		user.setPasswordHash(encoder.encode(request.password()));
 		user.setCreatedAt(LocalDateTime.now());
-		verificationService.issueToken(user);
+		// PHASE 3.2: the entity stores only the token hash; the raw token is
+		// handed straight to the mail sender and never persisted.
+		String rawToken = verificationService.issueToken(user);
 		UserEntity saved = userRepository.save(user);
-		verificationService.sendVerificationEmail(saved);
+		verificationService.sendVerificationEmail(saved, rawToken);
 		return UserResponse.from(saved);
 	}
 

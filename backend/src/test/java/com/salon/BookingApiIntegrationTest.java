@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.temporal.TemporalAdjusters;
 
 import org.junit.jupiter.api.AfterAll;
@@ -29,6 +30,7 @@ import tools.jackson.databind.ObjectMapper;
 import com.salon.entity.UserEntity;
 import com.salon.repository.BookingRepository;
 import com.salon.repository.UserRepository;
+import com.salon.service.VerificationService;
 
 import jakarta.persistence.EntityManager;
 
@@ -131,22 +133,23 @@ class BookingApiIntegrationTest {
 		return objectMapper.readTree(result.getResponse().getContentAsString()).path("token").asString();
 	}
 
-	/** PHASE 3.1: verify the account through the real verification API so
-	 *  booking requests pass the verified-email gate. Idempotent: a re-run
-	 *  finds the account already verified. */
+	/** PHASE 3.1 / 3.2: verify the account through the real POST verification
+	 *  API so booking requests pass the verified-email gate. The DB stores only
+	 *  a token hash, so a known raw test token is hashed onto the account and
+	 *  then posted. Idempotent: a re-run finds the account already verified. */
 	private void verifyAccount(String email) throws Exception {
 		entityManager.clear();
 		UserEntity user = userRepository.findByEmailIgnoreCase(email).orElseThrow();
 		if (user.isEmailVerified()) {
 			return;
 		}
-		if (user.getVerificationToken() != null) {
-			mockMvc.perform(get("/api/auth/verify").param("token", user.getVerificationToken()))
-					.andExpect(status().isOk());
-		} else {
-			user.setEmailVerified(true);
-			userRepository.saveAndFlush(user);
-		}
+		String rawToken = VerificationService.hashToken(email);
+		user.setVerificationToken(VerificationService.hashToken(rawToken));
+		user.setTokenExpiryDate(LocalDateTime.now().plusHours(1));
+		userRepository.saveAndFlush(user);
+		mockMvc.perform(post("/api/auth/verify").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"token\": \"" + rawToken + "\"}"))
+				.andExpect(status().isOk());
 	}
 
 	private String bearer() throws Exception {

@@ -16,7 +16,10 @@ if [ ! -f target/backend-0.0.1-SNAPSHOT.jar ]; then
   echo "Jar not found — building first..."
   ./mvnw -q -DskipTests package || exit 1
 fi
+# --spring.profiles.active=dev enables the dev verification-link log fallback
+# (full link logged only when SMTP is also unconfigured).
 exec java \
   -Djava.security.properties=dev-tls12-legacy.security \
   -Djava.library.path=lib \
-  -jar target/backend-0.0.1-SNAPSHOT.jar
+  -jar target/backend-0.0.1-SNAPSHOT.jar \
+  --spring.profiles.active=dev

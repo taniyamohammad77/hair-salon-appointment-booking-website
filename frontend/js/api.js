@@ -14,7 +14,7 @@
    Phase-4 scope (auth):
      - AMORE_API.signup/login/me/logout + sessionStorage session helpers.
    Phase-5 scope (email verification):
-     - AMORE_API.verifyEmail(token) (GET /api/auth/verify) and
+     - AMORE_API.verifyEmail(token) (POST /api/auth/verify with {token}) and
        AMORE_API.resendVerification(email) (POST /api/auth/resend-verification)
        — both resolve honestly like every other call here.
        request() attaches the bearer token to EVERY call automatically and
@@ -202,11 +202,12 @@
 	   PHASE 5 — EMAIL VERIFICATION (verify.html)
 	   ====================================================================== */
 
-	/** GET /api/auth/verify?token= → 200 {verified:true, message} on success;
+	/** POST /api/auth/verify {token} → 200 {verified:true, message} on success;
 	 *  400 {error} for invalid / already-used / expired links. The token is
-	 *  the credential — no session needed, and it is never stored client-side. */
+	 *  the credential — no session needed, and it is never stored client-side.
+	 *  POST (not GET) keeps the token out of the URL query string. */
 	function verifyEmail(token) {
-		return request("GET", "/api/auth/verify?token=" + encodeURIComponent(token));
+		return request("POST", "/api/auth/verify", { body: { token: token } });
 	}
 
 	/** POST /api/auth/resend-verification {email} → always the SAME generic

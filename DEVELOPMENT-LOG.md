@@ -118,3 +118,94 @@ Each entry records what changed, which files were touched and how it was verifie
   wizard and sees the 403 only at submit; the frontend change is out of scope.
 - Commit: `fix(auth): require verified email before booking and reviewing`
   (pending approval)
+
+## Phase 3.2 — Verification hardening
+
+- Date: 2026-12-19
+- Status: implemented and verified; commit pending approval
+- Files changed:
+  - `backend/src/main/java/com/salon/service/VerificationService.java`
+  - `backend/src/main/java/com/salon/service/AuthService.java`
+  - `backend/src/main/java/com/salon/controller/AuthController.java`
+  - `backend/src/main/java/com/salon/dto/AuthDtos.java`
+  - `backend/src/main/java/com/salon/entity/UserEntity.java` (comments only)
+  - `backend/src/main/java/com/salon/repository/UserRepository.java` (comments only)
+  - `backend/src/main/resources/application.yml` (comments only)
+  - `backend/scripts/schema.sql` (comments only; no DDL change)
+  - `backend/pom.xml` (comments only)
+  - `backend/run-dev.cmd`, `backend/run-dev.sh`, `backend/run-backend.cmd`
+  - `frontend/js/api.js`, `frontend/js/verify.js` (comment header only)
+  - `backend/src/test/java/com/salon/service/VerificationServiceTest.java`
+  - `backend/src/test/java/com/salon/EmailVerificationApiIntegrationTest.java`
+  - `backend/src/test/java/com/salon/BookingApiIntegrationTest.java`
+  - `backend/src/test/java/com/salon/BookingOverlapRaceTest.java`
+  - `backend/src/test/java/com/salon/ReviewApiIntegrationTest.java`
+  - `backend/src/test/java/com/salon/VerificationGateApiIntegrationTest.java`
+  - `backend/src/test/java/com/salon/config/RateLimitEndpointScopingTest.java`
+  - `README.md`, `REMEDIATION-TRACKER.md`, `DEVELOPMENT-LOG.md`
+- What changed:
+  - Closed findings #6–#8.
+  - `VerificationService.issueToken` keeps the existing 32-byte CSPRNG
+    token, stores only its SHA-256 lowercase hex hash via the new public
+    static `hashToken`, and returns the raw token. `sendVerificationEmail`
+    now takes the raw token and builds the link from it.
+  - `verify` trims and hashes the incoming raw token before the
+    `findByVerificationToken` lookup. Expiry, rotation, single-use and
+    already-verified behaviour are unchanged.
+  - `Environment` is injected. With a blank `spring.mail.host`, the full
+    link is logged only when the `dev` profile is active
+    (`[DEV MAIL] validation link for {email}: {link}`); otherwise a WARN
+    with the email only is logged — never the token or link.
+  - `AuthService.signup` passes the raw token from `issueToken` to
+    `sendVerificationEmail`.
+  - `AuthController.verify` is now `POST /api/auth/verify` with
+    `@RequestBody(required = false) VerifyRequest`; `AuthDtos` adds
+    `VerifyRequest(String token)` with no bean validation. A missing body,
+    null token or blank token returns the existing 400 `{error}` message.
+    GET `/api/auth/verify` returns 405.
+  - No database schema or DDL change: the 64-char hash fits the existing
+    `verification_token NVARCHAR(64)` column.
+  - Comment-only updates to `UserEntity`, `UserRepository`, `application.yml`,
+    `schema.sql` and `pom.xml`.
+  - `run-dev.cmd`, `run-dev.sh` and `run-backend.cmd` pass
+    `--spring.profiles.active=dev`. No default profile was added to
+    `application.yml`.
+  - `frontend/js/api.js`: `verifyEmail(token)` posts `{token}` to
+    `/api/auth/verify`. `verify.js` header comment updated; the existing
+    `?token=` extraction and URL cleanup are unchanged.
+  - `VerificationServiceTest`: added SHA-256 test vector, deterministic
+    64-hex hash, hash-only storage with raw-token return, hash-based lookup,
+    dev-profile full-link log, non-dev WARN-with-email-only (no token/link),
+    other-profile WARN, and null-token no-log tests (3 → 11 tests).
+  - `EmailVerificationApiIntegrationTest`: uses `@MockitoSpyBean` on
+    `VerificationService` to capture raw tokens, asserts the DB stores only
+    the SHA-256 hash (never the raw token), posts raw tokens to
+    `POST /api/auth/verify`, keeps all existing behaviours, and adds an
+    empty-JSON-body 400 test and a GET 405 test (14 → 16 tests).
+  - Booking, overlap-race, review and verification-gate fixtures hash a
+    known raw test token (unique per fixture email) onto the account and
+    POST the raw token to verify.
+  - `RateLimitEndpointScopingTest` asserts `/api/auth/verify` is not
+    registered for rate limiting in Phase 3.2, so POST verify stays
+    unlimited. Phase 3.3 rate limiting was not implemented.
+  - README API table (`POST /auth/verify` with body `{token}`), verification
+    and dev-log text updated; test count 113 → 123.
+- Verification:
+  - `./mvnw -o test-compile` → BUILD SUCCESS
+  - Targeted run `./mvnw -o test -Dtest=VerificationServiceTest,EmailVerificationApiIntegrationTest,BookingApiIntegrationTest,BookingOverlapRaceTest,ReviewApiIntegrationTest,VerificationGateApiIntegrationTest,RateLimitEndpointScopingTest` → 64 tests, 1 error (`RateLimitEndpointScopingTest.verificationPostIsNeverThrottled`: direct POST hit the interceptor's booking bucket); the test was fixed to check the real `WebConfig` registration
+  - `./mvnw -o test -Dtest=RateLimitEndpointScopingTest` → 5 tests, 0 failures, 0 errors
+  - Full suite `./mvnw -o test` → 123 tests, 0 failures, 0 errors
+- Remaining risks and limitations:
+  - Plaintext tokens already stored in the database hash to different values,
+    so existing pending verification links stop working after deployment;
+    those users must request a new link (resend).
+  - All runs used the configured database URL (`spring.datasource.url`), not a
+    separately verified `SalonBooking_Test` URL.
+  - `POST /api/auth/verify` is still unlimited (Phase 3.3 scope).
+  - Local launchers label the log line `[DEV MAIL]`; any non-dev launcher that
+    runs without SMTP logs only a warning with the email, so verification
+    links cannot be read from logs outside dev.
+  - No browser check of the verify page was run; the frontend change is the
+    POST call and comment only.
+- Commit: `fix(auth): hash verification tokens and verify via POST`
+  (pending approval)

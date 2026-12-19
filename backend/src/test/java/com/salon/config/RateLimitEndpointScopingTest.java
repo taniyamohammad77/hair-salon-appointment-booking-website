@@ -8,7 +8,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.Arrays;
+
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -55,13 +58,24 @@ class RateLimitEndpointScopingTest {
 		}
 	}
 
-	/** PHASE 5: verify is a public READ (token = credential) and must stay
-	 *  unlimited — only the resend WRITE is throttled. */
+	/** PHASE 5 / 3.2: verify is POST since Phase 3.2 and must stay unlimited
+	 *  in this phase. The interceptor only runs on paths WebConfig registers;
+	 *  /api/auth/verify is not registered yet, so the limiter never sees it.
+	 *  Phase 3.3 adds the verify limit and registers the path. */
 	@Test
-	void verificationReadIsNeverThrottled() {
-		assertTrue(interceptor.preHandle(request("GET", "/api/auth/verify"),
-				new MockHttpServletResponse(), null),
-				"GET /api/auth/verify must stay unlimited");
+	void verificationPostIsNotRegisteredForRateLimitingInPhase32() {
+		InterceptorRegistry registry = mock(InterceptorRegistry.class);
+		InterceptorRegistration registration = mock(InterceptorRegistration.class);
+		when(registry.addInterceptor(any())).thenReturn(registration);
+
+		RateLimitInterceptor bean = new RateLimitInterceptor(
+				new RateLimitService(1, 1, 1, 1, 1), "");
+		new WebConfig(bean).addInterceptors(registry);
+
+		ArgumentCaptor<String[]> patterns = ArgumentCaptor.forClass(String[].class);
+		verify(registration).addPathPatterns(patterns.capture());
+		assertTrue(Arrays.stream(patterns.getValue()).noneMatch(p -> p.startsWith("/api/auth/verify")),
+				"POST /api/auth/verify must stay unlimited in Phase 3.2");
 	}
 
 	@Test

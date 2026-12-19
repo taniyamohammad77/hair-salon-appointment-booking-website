@@ -7,7 +7,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -17,6 +16,7 @@ import com.salon.dto.AuthDtos.MessageResponse;
 import com.salon.dto.AuthDtos.ResendVerificationRequest;
 import com.salon.dto.AuthDtos.SignupRequest;
 import com.salon.dto.AuthDtos.UserResponse;
+import com.salon.dto.AuthDtos.VerifyRequest;
 import com.salon.dto.AuthDtos.VerificationResponse;
 import com.salon.service.AuthService;
 import com.salon.service.VerificationService;
@@ -30,10 +30,12 @@ import jakarta.validation.Valid;
  * token. No Spring Security: /api/auth/me reads the Authorization header
  * itself and delegates verification to TokenService.
  *
- * PHASE 5: email verification — GET /api/auth/verify (public, token in the
- * query string) and POST /api/auth/resend-verification (public, rate-limited
+ * PHASE 5: email verification — POST /api/auth/verify (public, raw token in
+ * the JSON body) and POST /api/auth/resend-verification (public, rate-limited
  * to 5/min/IP by the interceptor). Neither requires a session: verification
  * happens from the emailed link, resend from before/after login.
+ * PHASE 3.2: verification is POST only, so the token never rides in a URL or
+ * query string; GET /api/auth/verify returns 405.
  */
 @RestController
 @RequestMapping("/api/auth")
@@ -64,12 +66,14 @@ public class AuthController {
 		return authService.currentUser(authorization);
 	}
 
-	/** PHASE 5: consume an emailed verification token. Public by design —
-	 *  the token IS the credential. Invalid/used/expired → 400 in the
-	 *  standard {error} shape; success → {verified:true, message}. */
-	@GetMapping("/verify")
-	public VerificationResponse verify(@RequestParam("token") String token) {
-		return verificationService.verify(token);
+	/** PHASE 5 / 3.2: consume an emailed verification token sent in the JSON
+	 *  body. Public by design — the token IS the credential. The body is
+	 *  optional at the binding level so a missing body or missing/blank token
+	 *  returns the standard 400 {error} message instead of a 500. Invalid/
+	 *  used/expired → 400; success → {verified:true, message}. */
+	@PostMapping("/verify")
+	public VerificationResponse verify(@RequestBody(required = false) VerifyRequest request) {
+		return verificationService.verify(request == null ? null : request.token());
 	}
 
 	/** PHASE 5: request a fresh verification link. Rate-limited (5/min/IP).

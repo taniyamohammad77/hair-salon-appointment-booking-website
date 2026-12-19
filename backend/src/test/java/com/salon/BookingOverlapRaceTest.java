@@ -1,12 +1,12 @@
 package com.salon;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -30,6 +30,7 @@ import com.salon.entity.BookingStatus;
 import com.salon.entity.UserEntity;
 import com.salon.repository.BookingRepository;
 import com.salon.repository.UserRepository;
+import com.salon.service.VerificationService;
 
 import jakarta.persistence.EntityManager;
 import tools.jackson.databind.ObjectMapper;
@@ -103,11 +104,17 @@ class BookingOverlapRaceTest {
 						}
 						""".formatted(RACE_EMAIL, RACE_PASSWORD)))
 				.andExpect(status().isCreated());
-		// PHASE 3.1: creating a booking requires a verified email — consume the
-		// signup verification token before racing the two booking requests.
+		// PHASE 3.1 / 3.2: creating a booking requires a verified email. The DB
+		// stores only a token hash, so hash a known raw test token onto the
+		// account and consume it through POST /api/auth/verify before racing.
 		entityManager.clear();
 		UserEntity account = userRepository.findByEmailIgnoreCase(RACE_EMAIL).orElseThrow();
-		mockMvc.perform(get("/api/auth/verify").param("token", account.getVerificationToken()))
+		String rawToken = VerificationService.hashToken(RACE_EMAIL);
+		account.setVerificationToken(VerificationService.hashToken(rawToken));
+		account.setTokenExpiryDate(LocalDateTime.now().plusHours(1));
+		userRepository.saveAndFlush(account);
+		mockMvc.perform(post("/api/auth/verify").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"token\": \"" + rawToken + "\"}"))
 				.andExpect(status().isOk());
 		MvcResult login = mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
 				.content("""

@@ -52,9 +52,10 @@
 		</dependency>
 
 		<!-- PHASE 5: email verification — JavaMailSender for SMTP dispatch.
-		     Only USED when spring.mail.host is configured; with no SMTP
-		     configured the app falls back to the dev-log sender (verification
-		     link written to the backend log) so local flows stay testable. -->
+		     Only USED when spring.mail.host is configured. PHASE 3.2: with no
+		     SMTP configured, the full verification link is written to the
+		     backend log ONLY when the dev Spring profile is active; otherwise
+		     only a warning with the email address is logged. -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-mail</artifactId>

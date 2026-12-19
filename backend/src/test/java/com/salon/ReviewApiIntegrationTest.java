@@ -31,6 +31,7 @@ import com.salon.repository.BookingRepository;
 import com.salon.repository.ReviewRepository;
 import com.salon.repository.UserRepository;
 import com.salon.service.ReviewService;
+import com.salon.service.VerificationService;
 
 import jakarta.persistence.EntityManager;
 import tools.jackson.databind.ObjectMapper;
@@ -151,10 +152,17 @@ class ReviewApiIntegrationTest {
 				.andExpect(jsonPath("$.token").isString())
 				.andReturn().getResponse().getContentAsString();
 		String token = objectMapper.readTree(body).get("token").asString();
-		// PHASE 3.1: verify the account through the real verification API.
+		// PHASE 3.1 / 3.2: verify the account through the real POST verification
+		// API. The DB stores only a token hash, so hash a known raw test token
+		// (unique per email) onto the account first.
 		entityManager.clear();
 		UserEntity account = userRepository.findByEmailIgnoreCase(email).orElseThrow();
-		mockMvc.perform(get("/api/auth/verify").param("token", account.getVerificationToken()))
+		String rawToken = VerificationService.hashToken(email);
+		account.setVerificationToken(VerificationService.hashToken(rawToken));
+		account.setTokenExpiryDate(LocalDateTime.now().plusHours(1));
+		userRepository.saveAndFlush(account);
+		mockMvc.perform(post("/api/auth/verify").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"token\": \"" + rawToken + "\"}"))
 				.andExpect(status().isOk());
 		return token;
 	}

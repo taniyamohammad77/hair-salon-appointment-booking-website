@@ -75,7 +75,14 @@ public final class AuthDtos {
 			String email) {
 	}
 
-	/** GET /api/auth/verify — success payload. Failures use the standard
+	/** POST /api/auth/verify — request body carrying the RAW emailed token.
+	 *  Deliberately no bean validation: a missing or blank token must produce
+	 *  the existing generic 400 {error} message, not a field-error response.
+	 *  The token is hashed before lookup and never stored raw. */
+	public record VerifyRequest(String token) {
+	}
+
+	/** POST /api/auth/verify — success payload. Failures use the standard
 	 *  {error} shape via ApiException (400), never this record.
 	 *  SECURITY: never echoes the token back. */
 	public record VerificationResponse(boolean verified, String message) {

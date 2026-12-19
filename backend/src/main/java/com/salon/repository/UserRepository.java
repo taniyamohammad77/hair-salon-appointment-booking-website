@@ -17,7 +17,8 @@ public interface UserRepository extends JpaRepository<UserEntity, Long> {
 
 	boolean existsByEmailIgnoreCase(String email);
 
-	/** PHASE 5: token lookup for GET /api/auth/verify. Tokens are unique
-	 *  CSPRNG values (64 hex chars), never user-chosen. */
+	/** PHASE 5 / 3.2: hash lookup for POST /api/auth/verify. Callers pass the
+	 *  SHA-256 hash of the incoming raw token (64 hex chars); the raw token is
+	 *  never stored. Values are unique CSPRNG-derived hashes, never chosen. */
 	Optional<UserEntity> findByVerificationToken(String verificationToken);
 }
